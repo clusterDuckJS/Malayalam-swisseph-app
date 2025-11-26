@@ -6,47 +6,93 @@ on:
 jobs:
   build-wasm:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - name: Checkout
+      - name: Checkout repo (full fetch)
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Install dependencies (emsdk)
+      - name: Show runner environment & git version
         run: |
-          sudo apt-get update
-          sudo apt-get install -y git python3 curl build-essential
+          uname -a
+          git --version
+          node --version || true
+          npm --version || true
 
-      - name: Clone emsdk
+      - name: Prepare workspace
         run: |
-          git clone https://github.com/emscripten-core/emsdk.git emsdk
+          mkdir -p swbuild
+          ls -la
+
+      - name: Clone emsdk (with retries, shallow)
+        run: |
+          set -euo pipefail
+          tries=0
+          until [ $tries -ge 3 ]
+          do
+            rm -rf emsdk
+            git clone --depth 1 https://github.com/emscripten-core/emsdk.git emsdk && break
+            tries=$((tries+1))
+            echo "emsdk clone failed, retry #${tries}..."
+            sleep 3
+          done
+          ls -la emsdk
+
+      - name: Install & activate emsdk (may take a few minutes)
+        shell: bash
+        run: |
+          set -euo pipefail
           cd emsdk
-          ./emsdk install latest
-          ./emsdk activate latest
-        shell: bash
+          ./emsdk install latest 2>&1 | tee ../emsdk-install.log
+          ./emsdk activate latest 2>&1 | tee ../emsdk-activate.log
+          echo "emsdk ready"
+        env:
+          EMCC_FORCE_STANDALONE: 1
 
-      - name: Clone Swiss Ephemeris
+      - name: Clone Swiss Ephemeris (with retries, shallow)
         run: |
-          git clone https://github.com/astrodienst/swisseph.git swisseph-src
-        shell: bash
+          set -euo pipefail
+          tries=0
+          until [ $tries -ge 3 ]
+          do
+            rm -rf swisseph-src
+            git clone --depth 1 https://github.com/astrodienst/swisseph.git swisseph-src && break
+            tries=$((tries+1))
+            echo "swisseph clone failed, retry #${tries}..."
+            sleep 3
+          done
+          ls -la swisseph-src
 
-      - name: Build swisseph to wasm
+      - name: Build swisseph to wasm (capture logs)
+        shell: bash
         run: |
+          set -euo pipefail
           source emsdk/emsdk_env.sh
-          cd swisseph-src
+          cd swisseph-src || exit 1
           mkdir -p build && cd build
-
+          echo "Starting emcc build at $(date)" | tee ../../build.log
+          # compile - adjust source path if repo layout differs
           emcc ../src/*.c \
             -O3 \
             -s WASM=1 \
             -s ALLOW_MEMORY_GROWTH=1 \
             -s EXPORTED_FUNCTIONS='["_swe_julday","_swe_calc_ut","_swe_set_ephe_path","_swe_revjul","_swe_rise_trans","_swe_set_sid_mode"]' \
             -s EXTRA_EXPORTED_RUNTIME_METHODS='["cwrap","UTF8ToString","allocateUTF8","getValue","FS","malloc","free"]' \
-            -o swisseph.js
-
+            -o swisseph.js 2>&1 | tee -a ../../build.log
           ls -la
-        shell: bash
+          cp -v swisseph.js swisseph.wasm ../../ || true
+          echo "Build finished at $(date)" | tee -a ../../build.log
+        continue-on-error: false
 
-      - name: Upload artifact
+      - name: Upload build artifacts (swisseph + log)
         uses: actions/upload-artifact@v4
         with:
           name: swisseph-wasm
-          path: swisseph-src/build/swisseph.*
+          path: |
+            swisseph-src/build/swisseph.js
+            swisseph-src/build/swisseph.wasm
+            emsdk-install.log
+            emsdk-activate.log
+            build.log
+
