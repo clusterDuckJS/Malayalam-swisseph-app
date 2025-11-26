@@ -1,0 +1,52 @@
+name: build-swisseph-wasm
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies (emsdk)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git python3 curl build-essential
+
+      - name: Clone emsdk
+        run: |
+          git clone https://github.com/emscripten-core/emsdk.git emsdk
+          cd emsdk
+          ./emsdk install latest
+          ./emsdk activate latest
+        shell: bash
+
+      - name: Clone Swiss Ephemeris
+        run: |
+          git clone https://github.com/astrodienst/swisseph.git swisseph-src
+        shell: bash
+
+      - name: Build swisseph to wasm
+        run: |
+          source emsdk/emsdk_env.sh
+          cd swisseph-src
+          mkdir -p build && cd build
+
+          emcc ../src/*.c \
+            -O3 \
+            -s WASM=1 \
+            -s ALLOW_MEMORY_GROWTH=1 \
+            -s EXPORTED_FUNCTIONS='["_swe_julday","_swe_calc_ut","_swe_set_ephe_path","_swe_revjul","_swe_rise_trans","_swe_set_sid_mode"]' \
+            -s EXTRA_EXPORTED_RUNTIME_METHODS='["cwrap","UTF8ToString","allocateUTF8","getValue","FS","malloc","free"]' \
+            -o swisseph.js
+
+          ls -la
+        shell: bash
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: swisseph-wasm
+          path: swisseph-src/build/swisseph.*
