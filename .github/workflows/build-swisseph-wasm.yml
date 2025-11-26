@@ -50,19 +50,13 @@ jobs:
         env:
           EMCC_FORCE_STANDALONE: 1
 
-      - name: Clone Swiss Ephemeris (with retries, shallow)
-        run: |
-          set -euo pipefail
-          tries=0
-          until [ $tries -ge 3 ]
-          do
-            rm -rf swisseph-src
-            git clone --depth 1 https://github.com/astrodienst/swisseph.git swisseph-src && break
-            tries=$((tries+1))
-            echo "swisseph clone failed, retry #${tries}..."
-            sleep 3
-          done
-          ls -la swisseph-src
+      - name: Checkout Swiss Ephemeris (official repo)
+        uses: actions/checkout@v4
+        with:
+          repository: astrodienst/swisseph
+          path: swisseph-src
+          fetch-depth: 1
+
 
       - name: Build swisseph to wasm (capture logs)
         shell: bash
